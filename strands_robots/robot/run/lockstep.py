@@ -12,10 +12,10 @@ from ..clock import MONOTONIC
 from ..safety import apply_on_disconnect
 from .bind import Bound, bind, install_gains, looks, release
 from .common import announce, declared, emit
-from .loop import start_pose
 from .pace import Pacer, spin_for
 from .result import RunResult, StoppedBy
 from .source import is_agent
+from .start_pose import start_pose
 from .tick import Tick, commit, decided, stopped
 
 if TYPE_CHECKING:

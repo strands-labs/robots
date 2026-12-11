@@ -28,7 +28,7 @@ def _same(a: Any, b: Any) -> bool:
 def _eq(self: Any, other: Any) -> bool:
     if type(other) is not type(self):
         return NotImplemented
-    return all(_same(getattr(self, f.name), getattr(other, f.name)) for f in fields(self))
+    return all(_same(getattr(self, f.name), getattr(other, f.name)) for f in fields(self) if f.compare)
 
 
 def _key(a: np.ndarray | None) -> bytes | None:

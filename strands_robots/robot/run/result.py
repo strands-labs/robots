@@ -23,6 +23,9 @@ class RunResult:
     host's time for the run.
     A tick whose policy returned ``None`` is a ``hold``: the body kept its last target, nothing was written, the grid
     moved on — a policy waiting for its server (``execution="sequential"``) holds on purpose, and that is not a miss.
+    ``obs_age_*``, ``late_frames``, ``dropped_frames`` and ``image_ticks`` say how old the camera frames behind the
+    decisions were when each tick read them (``Observation.image_age_s``); that is the age at the read, counted from
+    when the host received each frame, so it leaves out the camera's own delay, the policy's time and the write.
     """
 
     steps: int
@@ -38,3 +41,8 @@ class RunResult:
     wall_seconds: float = 0.0
     holds: int = 0  # ticks the policy chose to hold (``act`` returned None): no write, never a miss
     held_seconds: float = 0.0  # those ticks' share of the commanded span (holds / hz_target)
+    obs_age_p50_s: float | None = None  # median, over the ticks that read images, of the oldest frame's age (s)
+    obs_age_p99_s: float | None = None  # the same at the 99th percentile; None: no tick's body reported ages
+    late_frames: int = 0  # delivered frames older than 2 ticks when read
+    dropped_frames: int = 0  # cameras a read left out (no frame within the camera's ``max_age_s``)
+    image_ticks: int = 0  # ticks that read images from a body reporting ages: what the above stand on

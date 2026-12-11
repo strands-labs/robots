@@ -153,13 +153,16 @@ class Robot(DeviceVerbs):
             self.sim.backend.set_gains(self.id, kp, kd)
 
     def observe(self, *, images: bool = True) -> Observation:
-        """One read of the body; ``t`` is the capture time on the robot's clock."""
+        """One read of the body; ``t`` is the robot's clock when the read began, and a body that reports how old each
+        camera frame was gives it in ``image_age_s`` (set only when ``images`` is read)."""
         with self._lock:
             body = self.body  # under the lock: a world that closed meanwhile has detached it, and this says so
             t = self.clock.now()
             js = body.read()
             pose, pics = body.pose(), (body.images() if images else {})  # read in this order, as before
-            obs = Observation(t=t, joints=js, pose=pose, images=pics, extras=body.extras())
+            ages = getattr(body, "image_ages", None)  # optional Body verb: the frame ages of the read just made
+            aged = ages() if images and ages is not None else None
+            obs = Observation(t=t, joints=js, pose=pose, images=pics, extras=body.extras(), image_age_s=aged)
         if self.twin is not None:  # the twin shows what the real body measured
             _twin.mirror(self, _targets.clip_to_limits(self.description, js.positions), measured=True)
         return obs

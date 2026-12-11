@@ -16,7 +16,11 @@ from .pose import Pose
 class Observation:
     """What a body reports at time ``t``: joints, base pose, camera images and per-body extras.
 
-    ``==`` compares every field by value (images and extras too); ``hash`` reads ``t``, joints and pose.
+    ``t`` is when the read began, not when a frame arrived: ``image_age_s`` gives each camera's frame age at that
+    read in seconds, counted from when the host received the frame (the device's buffering, USB and decode time
+    before that are not in it). It is ``None`` for a camera the read left out, and itself ``None`` when no image was
+    read or the body does not report ages. ``==`` compares every field by value (images and extras too) except
+    ``image_age_s``, which differs on every read; ``hash`` reads ``t``, joints and pose.
     """
 
     t: float
@@ -24,6 +28,7 @@ class Observation:
     pose: Pose | None = None
     images: Mapping[str, np.ndarray] = field(default_factory=dict)
     extras: Mapping[str, Any] = field(default_factory=dict)
+    image_age_s: Mapping[str, float | None] | None = field(default=None, compare=False)
 
     __eq__ = _eq
 
@@ -43,6 +48,7 @@ class Observation:
             pose=self.pose,
             images=self.images,
             extras=self.extras,
+            image_age_s=self.image_age_s,
         )
 
     def to_lerobot(self) -> dict[str, Any]:

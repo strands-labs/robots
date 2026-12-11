@@ -49,6 +49,10 @@ class RemoteBody:
     def images(self) -> Mapping[str, np.ndarray]:
         return (self._last or self._observe()).images if self.with_images else {}
 
+    def image_ages(self) -> Mapping[str, float | None] | None:
+        """The frame ages the device measured at its own read (its clock, so the transport delay is not in them)."""
+        return self._last.image_age_s if self._last is not None and self.with_images else None
+
     def extras(self) -> Mapping[str, Any]:
         return {"device_id": self.device_id}
 

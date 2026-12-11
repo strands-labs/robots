@@ -64,7 +64,9 @@ The dict keys are the image keys the policy sees. A camera that delivers a diffe
 `Robot(..., cameras=...)` opens every camera at connect, all at once, and refuses a camera that cannot open or sends
 no frame within 10 s. Each camera then has its own capture thread, so a step takes each camera's latest frame without
 waiting for the device. A camera whose latest frame is more than 1 s old has stopped delivering: it is left out of
-the observation. `arm.body.cameras.ages()` gives the age in seconds of each frame the last step took.
+the observation. `obs.image_age_s` gives the age in seconds of each camera's frame, since the host received it, at the start of that read (`None`
+for a camera that was left out; the whole field is `None` when no image was read or the body reports no ages).
+`arm.body.cameras.ages()` counts from now instead, so it grows between reads.
 A step whose policy answers `needs_observation()` with `False` (a `ChunkedPolicy` replaying its chunk, say) takes no
 frame, as in simulation; the capture threads keep draining the cameras meanwhile. A recording or a `stop_when` still
 gets every step's frames.
@@ -137,6 +139,20 @@ Every refusal raises `RequestRefused`. If a run faults, each joint goes to its d
 
 Each step of `run()` reads the bus once and writes once. A late step counts in `RunResult.deadline_misses`.
 Pass `on_miss="fault"` to stop the run at the first late step.
+
+`RunResult` also says how old the camera frames behind the decisions were. Each tick that read images adds the age of its
+oldest frame:
+
+| Field | Meaning |
+|---|---|
+| `obs_age_p50_s`, `obs_age_p99_s` | Median and 99th percentile of that age in seconds, to 1 ms; `None` with no sample |
+| `late_frames` | Delivered frames older than two ticks when read |
+| `dropped_frames` | Cameras a read left out because they sent no frame within `max_age_s` |
+| `image_ticks` | Ticks the fields above stand on |
+
+The age is taken at the read and counted from when the host received each frame, so it leaves out the camera's own
+buffering, USB and decode time, the policy's time and the write: it is a lower bound on how old the picture is. A
+simulated body, and a driver without cameras, report no ages.
 
 Between steps the run sleeps until 2 ms before the next one and spins the rest, because the operating system
 often wakes a sleeper a millisecond or two late (macOS more than Linux). The spin costs at most 2 ms of one core

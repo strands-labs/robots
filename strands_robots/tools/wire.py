@@ -26,6 +26,8 @@ def json_safe(x: Any) -> Any:
             vel = [float(v) if np.isfinite(v) else None for v in x.joints.velocities]
             out["velocities"] = dict(zip(x.joints.names, vel, strict=True))
         out["images"] = {k: list(v.shape) for k, v in x.images.items()}
+        if x.image_age_s is not None:  # only when images were read: the agent sees how old each frame was, in s
+            out["image_age_s"] = json_safe(x.image_age_s)
         return out
     if isinstance(x, JointState):
         return x.as_dict()

@@ -54,7 +54,7 @@ class Perturb(Policy):
             seen = seen.with_joints(seen.joints.positions + self._rng.normal(0.0, self.joint_noise, len(seen.joints)))
         if self.image_noise and seen.images:
             images = {k: self._noisy(v) for k, v in seen.images.items()}
-            seen = Observation(seen.t, seen.joints, seen.pose, images, seen.extras)
+            seen = Observation(seen.t, seen.joints, seen.pose, images, seen.extras, seen.image_age_s)
         action = self.policy.act(seen, instruction=instruction)
         if action is None:  # the wrapped policy holds (waiting for its server): a hold is not an action to delay
             return None
