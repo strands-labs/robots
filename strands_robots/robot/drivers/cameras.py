@@ -26,7 +26,7 @@ from .camera_spec import CameraSpec
 from .capture import Grabber, stop_all
 from .devices import _AVCapture, _CVCapture, av_log, av_options
 
-__all__ = ["Cameras", "CameraSpec", "av_options", "list_cameras", "resolve"]
+__all__ = ["Cameras", "CameraSpec", "HasCameras", "av_options", "list_cameras", "resolve"]
 
 
 def list_cameras() -> list[tuple[str, int | str]]:
@@ -94,7 +94,8 @@ class Cameras:
     ``open`` starts every camera at once and waits for each first frame; ``Robot`` calls it at connect (``make_driver``)
     and ``read`` calls it for a body used bare. ``read`` then returns each camera's latest frame without waiting on a
     device; ``stamps`` holds when each returned frame was captured (``time.monotonic()``), and a camera whose latest
-    frame is older than ``max_age_s`` (it stopped delivering) is left out, as a failed read is. A named camera on
+    frame is older than ``max_age_s`` (it stopped delivering) is left out, as a failed read is. ``image_ages`` is what
+    that read saw: each frame's age since the host received it, ``None`` for a camera it left out. A named camera on
     macOS is read through PyAV's AVFoundation input (the backend that takes names); everything else through OpenCV.
     """
 
@@ -102,6 +103,7 @@ class Cameras:
         self.specs = {n: CameraSpec.of(n, v) for n, v in (cfg or {}).items()}
         self.resolved: dict[str, str] = {}  # camera -> the device name it resolved to
         self.stamps: dict[str, float] = {}  # camera -> capture time of the frame ``read`` last returned
+        self._ages: dict[str, float | None] | None = None  # camera -> its frame's age in the last ``read``
         self.max_age_s, self.open_timeout_s = max_age_s, open_timeout_s
         self._caps: dict[str, Grabber] = {}
         self._lock = threading.RLock()  # one caller at a time starts, reads, refits or stops the capture threads
@@ -149,20 +151,32 @@ class Cameras:
         with self._lock:
             self.open()
             out: dict[str, np.ndarray] = {}
+            ages: dict[str, float | None] = dict.fromkeys(self.specs)  # None: left out of this read
             now = time.monotonic()
             for cam, s in self.specs.items():
                 got = self._caps[cam].latest()
                 if got is None or now - got[1] > self.max_age_s:
                     continue
                 rgb, self.stamps[cam] = got
+                ages[cam] = max(0.0, now - got[1])  # a frame that landed after ``now`` is as fresh as the read
                 h, w = rgb.shape[:2]
                 if (s.width is not None and w != s.width) or (s.height is not None and h != s.height):
                     raise ValueError(f"camera {cam!r} delivers {w}x{h}, asked for {s.width}x{s.height}")
                 out[cam] = rgb
+            self._ages = ages
             return out
 
+    def image_ages(self) -> dict[str, float | None] | None:
+        """Each camera's frame age in seconds at the start of the last ``read`` (``None``: left out); no read: None.
+
+        The age runs from when the capture thread received the frame, so a device's own buffering, USB transfer and
+        decode time are not in it. Fixed by that read: it does not grow afterwards, and a camera that stopped
+        delivering reads ``None``."""
+        with self._lock:
+            return dict(self._ages) if self._ages else None
+
     def ages(self) -> dict[str, float]:
-        """Seconds since each frame ``read`` last returned was captured."""
+        """Seconds since each frame ``read`` last returned was captured, counted from now (it grows between reads)."""
         now = time.monotonic()
         return {cam: now - t for cam, t in self.stamps.items()}
 
@@ -171,3 +185,16 @@ class Cameras:
             for cap in self._caps.values():
                 cap.stop()
             self._caps.clear()
+
+
+class HasCameras:
+    """A driver with a ``cameras`` attribute gains the optional Body verb ``image_ages``, which ``Robot.observe`` reads.
+
+    It follows ``self.cameras``, so a driver whose ``Cameras`` is replaced after construction still answers for the
+    one it has now."""
+
+    cameras: Cameras
+
+    def image_ages(self) -> dict[str, float | None] | None:
+        """Each camera's frame age at the start of the last ``images()``; ``None`` for one it left out."""
+        return self.cameras.image_ages()

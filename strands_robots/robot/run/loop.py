@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextvars
 import threading
 import time as _time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -15,12 +15,14 @@ from ...recording import Episode, NotRecording, episode
 from ...types import Observation
 from ..clock import MONOTONIC
 from ..safety import apply_on_disconnect
+from .age import AgeStats
 from .bind import Bound, bind, install_gains, looks, release
 from .common import announce, approve_run, emit, label, rate
 from .pace import OnMiss, Pacer, spin_for
 from .pin import files_digest, pinned
 from .result import RunResult, StoppedBy
 from .source import RunPlan, is_agent, is_confirmed, refuse_agent_spec
+from .start_pose import start_pose
 from .task import Task
 from .tick import stopped, tick
 
@@ -93,36 +95,6 @@ def run(
     return result
 
 
-def start_pose(robot: Robot, bound: Bound) -> bool:
-    """Ramp to ``policy.start_pose`` (in the policy's units; a mapping or a full vector) over ``policy.start_seconds``.
-
-    A chunked policy trained from one rest pose plans its first chunk from there; starting a run anywhere else hands
-    it a jump it never saw. An agent's run passes every ramp target through the same chain as its steps.
-    """
-    pose = getattr(bound.policy, "start_pose", None)
-    if pose is None:
-        return False
-    seconds = float(getattr(bound.policy, "start_seconds", 3.0))
-    q = robot.observe(images=False).joints.positions
-    if isinstance(pose, Mapping):
-        keys = robot.description.action_keys
-        unknown = [k for k in pose if k.removesuffix(".pos") not in keys]
-        if unknown:
-            raise KeyError(f"{bound.policy!r}.start_pose names {unknown}; action_keys are {list(keys)}")
-        seen = np.array(q if bound.units is None else bound.units.from_rad(q), dtype=float)  # a writable copy
-        for k, v in pose.items():
-            seen[keys.index(k.removesuffix(".pos"))] = float(v)
-        pose = seen
-    pose = np.asarray(pose, dtype=float).reshape(-1)
-    targets = robot.coerce(pose if bound.units is None else bound.units.to_rad(pose), measured=q)
-    gate = (lambda t: robot.gate(t, approved_run=True, measured=q)) if is_agent() else None
-    emit(robot, "run.started", {"policy": repr(bound.policy), "start_pose": targets.tolist(), "seconds": seconds})
-    from ..reach import reach  # at call time: robot.reach is the layer above this loop (robot.py imports both)
-
-    reach(robot, targets, seconds, gate=gate)
-    return True
-
-
 def _loop(
     robot: Robot,
     bound: Bound,
@@ -138,6 +110,7 @@ def _loop(
 ) -> RunResult:
     hz = rate(bound, hz)
     dt = 1.0 / hz
+    ages = AgeStats(2 * dt)  # a frame older than two ticks when read is late
     sim_steps = max(1, round(dt / robot.sim.physics.timestep)) if robot.sim is not None else None
     max_steps = steps if steps is not None else (int(round(seconds * hz)) if seconds is not None else None)
     n, holds, stops0, fault = 0, 0, robot.estop_latch.count, None
@@ -177,6 +150,7 @@ def _loop(
             steps=sim_steps,
             before_write=pacer.before_write if pacer is not None else None,
         )
+        ages.add(step.obs.image_age_s)
         if step.ended is not None:
             why, fault = step.ended, step.fault
             break
@@ -205,7 +179,9 @@ def _loop(
     misses, late = (pacer.misses, pacer.worst_late) if pacer is not None else (0, 0.0)
     wall = _time.monotonic() - wall0
     achieved = n / span if span > 0 else 0.0
-    return RunResult(n, span, hz, achieved, why, recorded, final, fault, misses, late, wall, holds, holds * dt)
+    return RunResult(
+        n, span, hz, achieved, why, recorded, final, fault, misses, late, wall, holds, holds * dt, **ages.result()
+    )
 
 
 def start(

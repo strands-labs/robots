@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -39,6 +40,8 @@ def observation_to_dict(obs: Observation, *, images: bool = False) -> dict[str, 
     }
     if images:
         out["images"] = dict(obs.images)
+        if obs.image_age_s is not None:
+            out["image_age_s"] = dict(obs.image_age_s)
     return out
 
 
@@ -59,7 +62,23 @@ def observation_from_dict(d: dict[str, Any]) -> Observation:
             None if lin is None else np.asarray(lin, float),
             None if ang is None else np.asarray(ang, float),
         )
-    return Observation(t=float(d["t"]), joints=js, pose=pose, images=d.get("images") or {})
+    return Observation(
+        t=float(d["t"]), joints=js, pose=pose, images=d.get("images") or {}, image_age_s=_ages(d.get("image_age_s"))
+    )
+
+
+def _ages(raw: Any) -> dict[str, float | None] | None:
+    """A peer's frame ages, or None unless every entry is a camera name with a finite age >= 0 (or null).
+
+    A peer's report is not trusted to be well formed: the run loop sums these, so one bad entry would end a run."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    out: dict[str, float | None] = {}
+    for cam, age in raw.items():
+        if age is not None and (isinstance(age, bool) or not isinstance(age, int | float) or not 0 <= age < math.inf):
+            return None
+        out[str(cam)] = None if age is None else float(age)
+    return out
 
 
 _RENDER: dict[int, ThreadPoolExecutor] = {}

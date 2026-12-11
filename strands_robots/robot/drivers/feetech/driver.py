@@ -15,7 +15,7 @@ from ....description import Description
 from ....types import JointState, Pose
 from .. import calibration as calib
 from ..calibration import Calibration, JointCalibration, lerobot_calibration_path
-from ..cameras import Cameras
+from ..cameras import Cameras, HasCameras
 from ..slew import MAX_SPEED, Slew
 from .bus import (
     REG_GOAL_POSITION,
@@ -32,7 +32,7 @@ from .readout import MOTION_BYTES, POSITION_BYTES, joint_state
 from .sweep import sweep_ranges
 
 
-class FeetechDriver:
+class FeetechDriver(HasCameras):
     """A hardware Body for an SO-10x class arm. Joint values are radians, mapped through the calibration."""
 
     supports_position_hold = True  # an STS servo keeps Goal_Position while torque is on
