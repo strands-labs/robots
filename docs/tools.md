@@ -28,6 +28,14 @@ Calls to one world run in the order the agent sent them.
 [`agent_builds_a_scene.py`](https://github.com/strands-labs/robots/blob/main/notebooks/examples/agent_builds_a_scene.py)
 shows an agent building a scene and looking at it.
 
+## Give each agent its own robot
+
+Give each agent only the tools of the robots it runs. A supervisor agent can then delegate to them with
+`Agent.as_tool()`, and none of them can move another agent's robot.
+[`agents_across_zones.py`](https://github.com/strands-labs/robots/blob/main/notebooks/examples/agents_across_zones.py)
+shows a supervisor, two zone agents and a checker moving a parcel between two arms. The parcel changes owner only at a
+shared dock.
+
 ## Give the agent your policies
 
 ```python

@@ -55,5 +55,7 @@ cp notebooks/media/05/wave.gif /tmp/05-wave.gif && gh release upload media /tmp/
 ```
 
 `_nb.py` holds the builder and a few display helpers (GIFs, inline MP4, tables, quiet imports); `scripts/check_nb.py NN_x.ipynb`
-lists any error or stderr output. Neither is part of the package. [`examples/agent_builds_a_scene.py`](examples/agent_builds_a_scene.py)
-is the one-file agent example the test suite runs.
+lists any error or stderr output. Neither is part of the package. The test suite runs the two one-file agent examples:
+[`examples/agent_builds_a_scene.py`](examples/agent_builds_a_scene.py) (one agent builds a scene and moves the arm) and
+[`examples/agents_across_zones.py`](examples/agents_across_zones.py) (a supervisor, two zone agents and a checker move
+a parcel between two arms).
