@@ -4,7 +4,9 @@ checker reads the result."""
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
+import threading
 from pathlib import Path
 
 import pytest
@@ -79,3 +81,59 @@ def test_the_refusals_say_what_to_do_next():
     assert "'etch' is not a west pad; west reaches ['dock', 'stock']" in results[0]
     assert "east does not own the parcel (west does): accept it at the dock first" in results[1]
     sim.close()
+
+
+def _zone(ex, floor, zone):
+    return {t.tool_name.split("_", 1)[1]: t for t in ex.zone_tools(floor, zone)}
+
+
+def test_a_move_cut_short_by_an_estop_is_refused_and_the_parcel_stays():
+    ex = _example()
+    sim, floor, _ = ex.main(_models())
+    floor.owner, floor.at, floor.offered_to = "west", "stock", None
+    sim.set_pose("parcel", position=[-0.3, 0.3, 0.02])
+    arm = floor.arms["west"]
+    run = arm.run
+    arm.run = lambda *a, **k: dataclasses.replace(run(*a, **k), stopped_by="estop")
+    with pytest.raises(
+        ex.RequestRefused, match="the west arm stopped before it reached dock: the parcel stays at stock"
+    ):
+        _zone(ex, floor, "west")["carry"]("dock")
+    assert (floor.at, floor.owner, floor.offered_to) == ("stock", "west", None)
+    with pytest.raises(ex.RequestRefused, match="can offer only a parcel it owns at the dock"):
+        _zone(ex, floor, "west")["offer"]()
+    sim.close()
+
+
+def test_an_offer_waits_until_a_carry_in_flight_has_finished():
+    ex = _example()
+    sim, floor, _ = ex.main(_models())
+    floor.owner, floor.at, floor.offered_to = "west", "dock", None
+    west = _zone(ex, floor, "west")
+    arm = floor.arms["west"]
+    run, offered, results = arm.run, [], {}
+
+    def run_and_offer(*a, **k):
+        if not offered:  # first move of the carry: try an offer from another thread while the carry holds the floor
+            worker = threading.Thread(target=lambda: results.update(offer=_try(west["offer"])))
+            offered.append(worker)
+            worker.start()
+            worker.join(0.5)
+            results["blocked"] = worker.is_alive()
+        return run(*a, **k)
+
+    arm.run = run_and_offer
+    west["carry"]("stock")
+    offered[0].join(5)
+    assert results["blocked"] is True
+    # the offer saw the parcel back at stock, so it was refused instead of offering a parcel that left the dock
+    assert isinstance(results["offer"], ex.RequestRefused)
+    assert (floor.at, floor.offered_to) == ("stock", None)
+    sim.close()
+
+
+def _try(fn):
+    try:
+        return fn()
+    except Exception as e:
+        return e

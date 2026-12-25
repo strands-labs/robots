@@ -2,6 +2,9 @@
 
     python agents_across_zones.py      # Claude on Amazon Bedrock; STRANDS_MODEL_ID picks another model id
 
+Needs ``strands-agents>=1.34`` (the first release with ``Agent.as_tool``) and MuJoCo:
+``pip install 'strands-robots[tools,mujoco]'``.
+
 Two SO-101 arms share one world. The west arm serves the stock pad and the dock, the east arm the dock and the etch
 pad. A supervisor agent plans the job and gives each leg to a zone agent (``Agent.as_tool``). A zone agent gets its
 own arm's ``robot.tool`` and its zone's parcel tools, nothing else, so it cannot move the other arm or carry the
@@ -9,11 +12,14 @@ parcel outside its zone. The parcel changes owner only at the dock: one zone off
 checker agent with read-only ``status`` says whether the job is done.
 
 The arm moves through policies, one Python function per pad. When the arm arrives, the parcel is set down under the
-gripper: a grasp assist, not a physical grasp.
+gripper: a grasp assist, not a physical grasp. A move that does not run to its end (an e-stop, a fault) is refused,
+and the parcel stays where it was. Strands can run one turn's tool calls at the same time, so every parcel tool
+holds the floor's lock from its first check to its last state change.
 """
 
 import json
 import os
+import threading
 
 from strands import Agent, tool
 
@@ -33,18 +39,21 @@ class Floor:
     def __init__(self, sim: Simulation, arms: dict[str, Robot]) -> None:
         self.sim, self.arms = sim, arms
         self.at, self.owner, self.offered_to = "stock", "west", None
+        self.lock = threading.RLock()  # one parcel operation at a time, from its first check to its last change
 
-    def reach(self, zone: str, pad: str | None) -> None:
+    def reach(self, zone: str, pad: str | None) -> bool:
+        """Move the zone's arm to a pad (None: home). False if the run ended early (e-stop, fault, deadline)."""
         pose = HOME if pad is None else {**REACH, "shoulder_pan": PADS[zone][pad]}
-        self.arms[zone].run(Policy(lambda obs: pose), seconds=1.5)
+        return self.arms[zone].run(Policy(lambda obs: pose), seconds=1.5).stopped_by == "seconds"
 
     def set_down(self, zone: str) -> None:
         x, y, _ = self.sim.pose(f"{zone}/gripper").position
         self.sim.set_pose("parcel", position=[float(x), float(y), 0.02])
 
     def status(self) -> dict:
-        x, y, z = (round(float(v), 3) for v in self.sim.pose("parcel").position)
-        return {"at": self.at, "owner": self.owner, "offered_to": self.offered_to, "position": [x, y, z]}
+        with self.lock:
+            x, y, z = (round(float(v), 3) for v in self.sim.pose("parcel").position)
+            return {"at": self.at, "owner": self.owner, "offered_to": self.offered_to, "position": [x, y, z]}
 
 
 def zone_tools(floor: Floor, zone: str) -> list:
@@ -53,32 +62,37 @@ def zone_tools(floor: Floor, zone: str) -> list:
 
     @tool(name=f"{zone}_carry", description=f"Carry the parcel with the {zone} arm to one of the pads {pads}.")
     def carry(to: str) -> dict:
-        if floor.owner != zone:
-            raise RequestRefused(f"{zone} does not own the parcel ({floor.owner} does): accept it at the dock first")
-        if floor.offered_to:
-            raise RequestRefused(f"the parcel is offered to {floor.offered_to}: it stays at the dock")
-        if to not in PADS[zone]:
-            raise RequestRefused(f"{to!r} is not a {zone} pad; {zone} reaches {pads}")
-        floor.reach(zone, floor.at)
-        floor.reach(zone, to)
-        floor.set_down(zone)
-        floor.reach(zone, None)
-        floor.at = to
-        return floor.status()
+        with floor.lock:
+            if floor.owner != zone:
+                raise RequestRefused(
+                    f"{zone} does not own the parcel ({floor.owner} does): accept it at the dock first"
+                )
+            if floor.offered_to:
+                raise RequestRefused(f"the parcel is offered to {floor.offered_to}: it stays at the dock")
+            if to not in PADS[zone]:
+                raise RequestRefused(f"{to!r} is not a {zone} pad; {zone} reaches {pads}")
+            if not (floor.reach(zone, floor.at) and floor.reach(zone, to)):
+                raise RequestRefused(f"the {zone} arm stopped before it reached {to}: the parcel stays at {floor.at}")
+            floor.set_down(zone)
+            floor.at = to
+            home = floor.reach(zone, None)
+            return {**floor.status(), "arm_home": home}
 
     @tool(name=f"{zone}_offer", description=f"Offer the parcel at the dock to {OTHER[zone]}.")
     def offer() -> dict:
-        if floor.owner != zone or floor.at != "dock":
-            raise RequestRefused(f"{zone} can offer only a parcel it owns at the dock: {floor.status()}")
-        floor.offered_to = OTHER[zone]
-        return floor.status()
+        with floor.lock:
+            if floor.owner != zone or floor.at != "dock":
+                raise RequestRefused(f"{zone} can offer only a parcel it owns at the dock: {floor.status()}")
+            floor.offered_to = OTHER[zone]
+            return floor.status()
 
     @tool(name=f"{zone}_accept", description=f"Accept the parcel that {OTHER[zone]} offered at the dock.")
     def accept() -> dict:
-        if floor.offered_to != zone:
-            raise RequestRefused(f"nothing is offered to {zone}: {floor.status()}")
-        floor.owner, floor.offered_to = zone, None
-        return floor.status()
+        with floor.lock:
+            if floor.offered_to != zone or floor.at != "dock":
+                raise RequestRefused(f"nothing is offered to {zone} at the dock: {floor.status()}")
+            floor.owner, floor.offered_to = zone, None
+            return floor.status()
 
     return [carry, offer, accept]
 
