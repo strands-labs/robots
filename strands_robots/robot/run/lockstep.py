@@ -7,6 +7,7 @@ import time as _time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from ...simulation.backend import PhysicsDiverged
 from ...types import Observation
 from ..clock import MONOTONIC
 from ..safety import apply_on_disconnect
@@ -105,7 +106,12 @@ def _lockstep(
                 break
             if pacer is not None:
                 pacer.before_write()  # the world's step is lockstep's write: spaced by one period
-            sim.step(per)
+            try:
+                sim.step(per)
+            except PhysicsDiverged as e:  # the world reset itself under every robot: a fault for each of them
+                why, t0 = "fault", sim.time - n * per * sim.physics.timestep  # its clock went back: n ticks ran
+                faults.update({r.id: str(e) for r in bound})
+                break
             n += 1
             if pacer is not None:
                 pacer.after_write()

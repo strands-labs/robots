@@ -6,7 +6,7 @@ never pulls in ``mujoco``.
 
 from __future__ import annotations
 
-from .backend import Backend
+from .backend import Backend, PhysicsDiverged
 from .object import Object
 from .physics import Contact, Physics
 from .scene import Scene, SceneCamera, SceneLight, SceneObject, SceneRobot
@@ -21,6 +21,7 @@ __all__ = [
     "SceneLight",
     "Object",
     "Backend",
+    "PhysicsDiverged",
     "Physics",
     "Contact",
 ]

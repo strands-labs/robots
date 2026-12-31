@@ -14,6 +14,7 @@ These are the main classes. Import the rest from their subpackages:
 |---|---|
 | `strands_robots.mesh` | `Mesh`, `authority` |
 | `strands_robots.robot.safety` | `RequestRefused` |
+| `strands_robots.simulation` | `PhysicsDiverged` |
 | `strands_robots.recording` | Dataset recording |
 | `strands_robots.dashboard` | `Dashboard` |
 | `strands_robots.policy` | `Perturb`, LeRobot policies |

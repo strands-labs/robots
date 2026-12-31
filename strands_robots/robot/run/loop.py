@@ -198,7 +198,8 @@ def _loop(
         if pacer is not None and n:
             pacer.before_write()
     final = robot.observe(images=False)
-    span = final.t - t0 if robot.sim is not None else (pacer.span() if pacer is not None else 0.0)
+    end = step.obs.t if why == "fault" else final.t  # a faulted tick stepped nothing: a diverged world reset its clock
+    span = end - t0 if robot.sim is not None else (pacer.span() if pacer is not None else 0.0)
     if robot.sim is None and pacer is not None and holds and n > holds:  # held ticks are part of the commanded span
         span = max(span, n * dt)
     recorded = ep.close(why)
