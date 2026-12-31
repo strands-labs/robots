@@ -25,7 +25,7 @@ from ....types import JointState, Pose
 from ...backend import Backend
 from ...physics import Contact, Physics
 from ...scene import Scene, SceneRobot
-from . import build
+from . import build, divergence
 from .state import Gains, check_gains, place, restore, rewrite_gains, snapshot, write_gains
 from .view import View, add_lights
 
@@ -123,8 +123,10 @@ class MuJoCoBackend(View, Backend):
 
     def step(self, n: int) -> None:
         assert self.model is not None and self.data is not None
+        t = self.data.time
         for _ in range(n):
             mujoco.mj_step(self.model, self.data)
+        divergence.check(self.model, self.data, since=t)  # mj_step resets a diverged world and only prints it
 
     def reset(self, keyframe: str | None) -> None:
         assert self.model is not None and self.data is not None

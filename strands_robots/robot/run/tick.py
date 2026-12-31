@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 
 from ...policy.base import PolicyFault
+from ...simulation.backend import PhysicsDiverged
 from ...types import Observation
+from .. import twin as _twin
 from ..safety import EStopped, NonFiniteTarget, RequestRefused
 from .bind import Bound, decide
 from .source import is_confirmed
@@ -100,7 +102,10 @@ def commit(
     lockstep: the world steps once for everyone after every robot wrote. A press since ``stops0`` (see ``tick``),
     even one resumed, ends the tick unwritten."""
     if step.held:  # the body keeps its last target; simulated actuators hold it through the period
-        idle(robot, steps)
+        try:
+            idle(robot, steps)
+        except PhysicsDiverged as e:  # the world reset itself under the hold
+            return Tick(step.obs, ended="fault", fault=str(e))
         return step
     assert step.targets is not None, "commit writes a decided tick"
     try:
@@ -108,7 +113,7 @@ def commit(
             before_write()
         # guarded_write refuses it, under the bus lock, once the latch has moved since stops0
         robot.command(step.targets, steps=steps, stops0=stops0)
-    except (RequestRefused, PolicyFault, NonFiniteTarget) as e:
+    except (RequestRefused, PolicyFault, NonFiniteTarget, PhysicsDiverged) as e:
         if (ended := _ended(step.obs, e, gated)) is None:
             raise
         return ended
@@ -119,7 +124,7 @@ def _ended(obs: Observation, e: Exception, gated: bool) -> Tick | None:
     """How a tick ends on what its decision or its write raised; None: the caller raises it again."""
     if isinstance(e, EStopped):
         return Tick(obs, ended="estop")
-    if isinstance(e, PolicyFault | NonFiniteTarget):
+    if isinstance(e, PolicyFault | NonFiniteTarget | PhysicsDiverged):  # the last: the world reset itself
         return Tick(obs, ended="fault", fault=str(e))
     if gated and not is_confirmed():  # an approved agent run: a refused step ends the run as a fault (K6)
         return Tick(obs, ended="fault", fault=str(e))
@@ -135,7 +140,7 @@ def idle(robot: Robot, steps: int | None) -> None:
             else:
                 robot.sim.step(steps)
     elif robot.twin is not None and robot.twin.sim is not None:
-        robot.twin.sim.control_step()
+        _twin.advance(robot.twin.sim, robot.twin.id)
 
 
 def stopped(robot: Robot, stops0: int) -> bool:

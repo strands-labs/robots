@@ -52,6 +52,10 @@ with sim.manual_time():
     sim.step(10)
 ```
 
+If the physics diverges (a joint value becomes NaN or huge), MuJoCo resets the whole world. The step that hit it
+raises `PhysicsDiverged`, and a `run` ends with `stopped_by == "fault"`. Call `sim.reset()` and retry with gentler
+values.
+
 ## Many changes at once
 
 Each scene change rebuilds the world. Group changes in `editing()` to rebuild once:

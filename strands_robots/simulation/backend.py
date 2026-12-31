@@ -19,6 +19,11 @@ _BACKENDS: dict[str, str] = {
 }
 
 
+class PhysicsDiverged(RuntimeError):
+    """A step left the physics state non-finite or out of bounds and the engine reset the world: what ran before is
+    gone. ``Simulation.step`` and a simulated ``Robot.act`` raise it; a run ends with ``stopped_by="fault"``."""
+
+
 class Backend(ABC):
     """The twelve abstract methods a physics world implements, plus two it may refuse with
     ``NotImplementedError``: ``set_gains`` and ``set_joints``, and three with an honest default: ``move_camera``,
@@ -45,7 +50,7 @@ class Backend(ABC):
     def load(self, scene: Scene) -> None: ...  # (re)build the world; keep joint state of surviving bodies
 
     @abstractmethod
-    def step(self, n: int) -> None: ...
+    def step(self, n: int) -> None: ...  # PhysicsDiverged when the engine reset the world under these steps
 
     @abstractmethod
     def reset(self, keyframe: str | None) -> None: ...

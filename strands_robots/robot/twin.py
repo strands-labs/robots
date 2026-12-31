@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..simulation.backend import PhysicsDiverged
+
 if TYPE_CHECKING:
+    from ..simulation import Simulation
     from .robot import Robot
 
+_LOG = logging.getLogger(__name__)
 _MJ_MAXVAL = 1e10  # MuJoCo's mjMAXVAL: mj_step resets the whole world when a qpos is NaN or beyond it
 
 
@@ -58,4 +63,14 @@ def mirror(robot: Robot, targets: np.ndarray, *, step: bool = False, measured: b
                 sim.backend.set_joints(twin.id, targets)
         twin.body.write(targets)
         if step:
-            sim.control_step()
+            advance(sim, twin.id)
+
+
+def advance(sim: Simulation, twin_id: str) -> None:
+    """One control step of a twin's world. A world that diverged there has reset itself (``PhysicsDiverged``): a
+    real body's write never fails on its twin, so this logs it and the body goes on; the body's next ``observe``
+    places the twin at what it measures again."""
+    try:
+        sim.control_step()
+    except PhysicsDiverged as e:
+        _LOG.warning("twin %s: %s", twin_id, e)
